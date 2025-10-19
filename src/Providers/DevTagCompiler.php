@@ -8,7 +8,6 @@ class DevTagCompiler extends ComponentTagCompiler
 {
     public function compile(string $value)
     {
-
         $value = $this->compileDynamicTags($value);
         $value = $this->compileOpeningTags($value);
         $value = $this->compileSelfClosingTags($value);
@@ -17,80 +16,55 @@ class DevTagCompiler extends ComponentTagCompiler
         return $value;
     }
 
+    /**
+     * Convierte <rusbelito :component="alert" /> a <rusbelito::alert />
+     */
     protected function compileDynamicTags(string $value)
     {
-        // $text = '...<rusbelito:dynamic :component="\'alert\'" />...';
+        // Regex para capturar etiquetas <rusbelito ...> con atributo :component
+        // Captura tanto <rusbelito :component="..."> como <rusbelito :component="..." />
+        $pattern = '/<rusbelito\s+([^>]*?)(\s*\/)?>/';
 
-        $pattern = '/<rusbelito:dynamic\s*([^>]*)>/';
+        return preg_replace_callback($pattern, function ($matches) {
+            // Buscar el valor de :component="'nombre'" o :component='nombre' o :component="nombre"
+            $componentPattern = '/:component\s*=\s*[\'"]([^\'"]+)[\'"]/';
 
-        $texto_editado = preg_replace_callback($pattern, function ($matches) {
+            if (preg_match($componentPattern, $matches[1], $result)) {
+                $componentName = $result[1];
 
-            $comPattern = '/:component="\'\s*([^"]*)\'"/';
+                // Eliminar el atributo :component de los demás atributos
+                $attributes = preg_replace($componentPattern, '', $matches[1]);
 
-            if (preg_match($comPattern, $matches['1'], $ResultName)) {
+                // Limpiar espacios extra
+                $attributes = trim(preg_replace('/\s+/', ' ', $attributes));
 
-                $name = $ResultName[1];
+                // Detectar si es auto-cerrada
+                $selfClosing = !empty($matches[2]) ? ' /' : '';
 
-                $nameSpacer = preg_replace($comPattern, '', $matches['1']);
-
-
-
-
-
-                $patron = '/\s+/';
-
-                $complement = preg_replace($patron, ' ', $nameSpacer);
-
-
-                return '<rusbelito:' . $ResultName[1] . ' ' . $complement . '>';
+                // Retornar la etiqueta transformada: <rusbelito::nombre atributos>
+                return '<rusbelito::' . $componentName . ($attributes ? ' ' . $attributes : '') . $selfClosing . '>';
             }
+
+            // Si no hay :component, devolver la etiqueta original
+            return $matches[0];
         }, $value);
-
-        // dd($texto_editado);
-
-        return $texto_editado;
     }
 
-
-    // $result = preg_replace_callback($pattern, function ($matches) {
-    //     // El valor de :component está en $matches[1] o $matches[2]
-
-    //     dd($matches['attributes']);
-
-    //     $this->boundAttributes = [];
-    //     $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
-
-    //     $component = $matches[1] ?? $matches[2];
-    //     dd($attributes);
-    //     return  $this->componentString('rusbelito::' . $component, $attributes);
-    // }, $value);
-    // dd($result);
-
-
-
-    //         $hola =  preg_replace_callback($pattern, function (array $matches) {
-
-    //             $this->boundAttributes = [];
-    //             $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
-    //             dd($matches);
-    //             // Extraer el nombre del componente dinámico
-    //             $component = $attributes['component'] ?? '';
-    //             unset($attributes['component']);
-
-    //             // Generar la llamada al componente dinámico
-    //             return "@component('{$component}', " . json_encode($attributes) . ")";
-    //         }, $value);
-    //    dd( $hola );
-    //         return $hola ; 
-
-
+    /**
+     * Compila etiquetas de apertura <rusbelito::alert>
+     * 
+     * Orden de búsqueda:
+     * 1. App\View\Components\Rusbelito\Alert::class (clase publicada)
+     * 2. Rusbelito\DevComponents\View\Components\Alert::class (clase del paquete)
+     * 3. resources/views/components/rusbelito/alert.blade.php (blade publicada)
+     * 4. vendor\rusbelito\dev-components\src\resources\views\components\alert.blade.php (blade del paquete)
+     */
     protected function compileOpeningTags(string $value)
     {
-
         $pattern = "/
             <
                 \s*
-                rusbelito[\:]([\w\-\:\.]*)
+                rusbelito\:\:([\w\-\.]*)
                 (?<attributes>
                     (?:
                         \s+
@@ -132,31 +106,45 @@ class DevTagCompiler extends ComponentTagCompiler
             >
         /x";
 
-
-
-        $hola = preg_replace_callback($pattern, function (array $matches) {
+        return preg_replace_callback($pattern, function (array $matches) {
             $this->boundAttributes = [];
-
             $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
+            
+            $componentName = $matches[1];
+            $viewName = str_replace('.', '.', $componentName);
 
-            if (strpos($this->aliases[$matches[1]], '\\') !== false) {
-                return "@component('" . $this->aliases[$matches[1]] . "', " . json_encode($attributes) . ")";
-            } else {
-                return $this->componentString('rusbelito::' . $matches[1], $attributes);
-            }
+            // Resolver el componente usando la lógica de búsqueda
+            return $this->resolveAndCompileComponent($viewName, $attributes, false);
         }, $value);
-
-
-
-        return $hola;
+    }
+    
+    /**
+     * Encuentra una clase de componente si existe
+     */
+    protected function findClassComponent(string $component)
+    {
+        try {
+            return $this->componentClass($component);
+        } catch (\InvalidArgumentException $e) {
+            return null;
+        }
     }
 
+    /**
+     * Compila etiquetas auto-cerradas <rusbelito::alert />
+     * 
+     * Orden de búsqueda:
+     * 1. App\View\Components\Rusbelito\Alert::class (clase publicada)
+     * 2. Rusbelito\DevComponents\View\Components\Alert::class (clase del paquete)
+     * 3. resources/views/components/rusbelito/alert.blade.php (blade publicada)
+     * 4. vendor\rusbelito\dev-components\src\resources\views\components\alert.blade.php (blade del paquete)
+     */
     protected function compileSelfClosingTags(string $value)
     {
         $pattern = "/
             <
                 \s*
-                rusbelito[\:]([\w\-\:\.]*)
+                rusbelito\:\:([\w\-\.]*)
                 \s*
                 (?<attributes>
                     (?:
@@ -200,32 +188,90 @@ class DevTagCompiler extends ComponentTagCompiler
 
         return preg_replace_callback($pattern, function (array $matches) {
             $this->boundAttributes = [];
-
             $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
+            
+            $componentName = $matches[1];
+            $viewName = str_replace('.', '.', $componentName);
 
+            // Manejar slots si existen
             if (isset($attributes['slot'])) {
                 $slot = $attributes['slot'];
                 unset($attributes['slot']);
-                return '@slot(' . $slot . ') ' . $this->componentString('rusbelito::' . $matches[1], $attributes) . "\n@endComponentClass##END-COMPONENT-CLASS##" . ' @endslot';
+                
+                $compiled = $this->resolveAndCompileComponent($viewName, $attributes, true);
+                return '@slot(' . $slot . ') ' . $compiled . ' @endslot';
             }
 
-            if (strpos($this->aliases[$matches[1]], '\\') !== false) {
-                return "@component('" . $this->aliases[$matches[1]] . "', " . json_encode($attributes) . ")" . "\n@endComponentClass##END-COMPONENT-CLASS##";
-            } else {
-                return $this->componentString('rusbelito::' . $matches[1], $attributes) . "\n@endComponentClass##END-COMPONENT-CLASS##";
-            }
+            // Resolver y compilar el componente
+            return $this->resolveAndCompileComponent($viewName, $attributes, true);
         }, $value);
-
-
-        return $hola;
+    }
+    
+    /**
+     * Resuelve y compila el componente
+     * 
+     * Usa el prefijo rusbelito. que Laravel resolverá automáticamente en:
+     * 1. App\View\Components\Rusbelito\Alert::class (clase publicada)
+     * 2. Rusbelito\DevComponents\View\Components\Alert::class (clase del paquete)
+     * 3. resources/views/components/rusbelito/alert.blade.php (vista publicada)
+     * 
+     * Si ninguna existe, Laravel lanzará error indicando que no se encuentra el componente
+     */
+    protected function resolveAndCompileComponent(string $viewName, array $attributes, bool $selfClosing = false)
+    {
+        $endComponent = $selfClosing ? "\n@endComponentClass##END-COMPONENT-CLASS##" : '';
+        
+        // Usar rusbelito. para permitir que Laravel busque automáticamente
+        return $this->componentString('rusbelito.' . $viewName, $attributes) . $endComponent;
+    }
+    
+    /**
+     * Compila una vista del paquete directamente
+     */
+    protected function compilePackageView(string $view, array $attributes)
+    {
+        $attributesString = '';
+        
+        if (!empty($attributes)) {
+            $attributesString = ', ' . $this->attributesToString($attributes);
+        }
+        
+        return "##BEGIN-COMPONENT-CLASS##@component('{$view}'{$attributesString})";
+    }
+    
+    /**
+     * Resuelve el string del componente en el orden correcto de búsqueda
+     * (Mantenido por compatibilidad, pero ya no se usa)
+     */
+    protected function resolveComponentString(string $viewName)
+    {
+        // 1 y 2: Verificar si existe clase de componente
+        $componentClass = $this->findClassComponent('rusbelito.' . $viewName);
+        
+        if ($componentClass) {
+            return 'rusbelito.' . $viewName;
+        }
+        
+        // 3: Vista publicada
+        if (view()->exists('components.rusbelito.' . $viewName)) {
+            return 'rusbelito.' . $viewName;
+        }
+        
+        // 4: Vista del paquete
+        if (view()->exists('rusbelito::components.' . $viewName)) {
+            return 'rusbelito::components.' . $viewName;
+        }
+        
+        // Por defecto, usar el namespace estándar
+        return 'rusbelito.' . $viewName;
     }
 
+    /**
+     * Compila etiquetas de cierre </rusbelito::alert>
+     */
     protected function compileClosingTags(string $value)
     {
-
-        $lolo = preg_replace("/<\/rusbelito[\:]\s*([^>]*)>/", ' @endComponentClass##END-COMPONENT-CLASS##', $value);
-
-        return $lolo;
+        return preg_replace("/<\/rusbelito\:\:\s*([^>]*)>/", ' @endComponentClass##END-COMPONENT-CLASS##', $value);
     }
 
     public function getClassComponentAliases()
