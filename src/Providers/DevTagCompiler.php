@@ -111,7 +111,7 @@ class DevTagCompiler extends ComponentTagCompiler
             $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
             
             $componentName = $matches[1];
-            $viewName = str_replace('.', '.', $componentName);
+            $viewName = $componentName;
 
             // Resolver el componente usando la lógica de búsqueda
             return $this->resolveAndCompileComponent($viewName, $attributes, false);
@@ -191,7 +191,7 @@ class DevTagCompiler extends ComponentTagCompiler
             $attributes = $this->getAttributesFromAttributeString($matches['attributes']);
             
             $componentName = $matches[1];
-            $viewName = str_replace('.', '.', $componentName);
+            $viewName = $componentName;
 
             // Manejar slots si existen
             if (isset($attributes['slot'])) {
